@@ -1,0 +1,5 @@
+jsonesc
+*.exe
+*.test
+*.out
+vendor/
