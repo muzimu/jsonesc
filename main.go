@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -21,25 +23,27 @@ func main() {
   jsonesc '"{\"name\":\"张三\"}"'
   输出：{"name": "张三"}
 
+支持管道输入（逐行处理）：
+  cat app.log | jq '.bodyString' | jsonesc
+
 加 -e / --escape 参数：转义
   jsonesc -e '{"name": "张三"}'
   输出："{\"name\": \"张三\"}"`,
-		Args: cobra.ExactArgs(1),
+		// 0 个参数时走管道，1 个参数时走命令行，其余报错
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			input := args[0]
-			if escape {
-				// 转义：将 JSON 字符串转为带引号的转义字符串
-				result := strconv.Quote(input)
-				fmt.Println(result)
-			} else {
-				// 取消转义：去掉外层引号并解析转义序列
-				result, err := unescape(input)
-				if err != nil {
-					return fmt.Errorf("unescape 失败: %w", err)
-				}
-				fmt.Println(result)
+			if len(args) == 1 {
+				// 命令行参数模式
+				return process(args[0], escape)
 			}
-			return nil
+
+			// 管道 / stdin 模式
+			stat, _ := os.Stdin.Stat()
+			if (stat.Mode() & os.ModeCharDevice) != 0 {
+				// stdin 是终端，没有管道也没有参数 → 显示帮助
+				return cmd.Help()
+			}
+			return processReader(os.Stdin, escape)
 		},
 	}
 
@@ -48,6 +52,37 @@ func main() {
 	if err := rootCmd.Execute(); err != nil {
 		os.Exit(1)
 	}
+}
+
+// process 处理单行输入并输出结果。
+func process(input string, escape bool) error {
+	if escape {
+		fmt.Println(strconv.Quote(input))
+		return nil
+	}
+	result, err := unescape(input)
+	if err != nil {
+		return fmt.Errorf("unescape 失败: %w", err)
+	}
+	fmt.Println(result)
+	return nil
+}
+
+// processReader 逐行读取 reader，对每行执行 escape/unescape。
+func processReader(r io.Reader, escape bool) error {
+	scanner := bufio.NewScanner(r)
+	// 支持超长行（最大 10 MB）
+	buf := make([]byte, 0, 64*1024)
+	scanner.Buffer(buf, 10*1024*1024)
+
+	for scanner.Scan() {
+		line := scanner.Text()
+		if err := process(line, escape); err != nil {
+			// 单行失败时打印错误但继续处理后续行
+			fmt.Fprintf(os.Stderr, "警告: %v\n", err)
+		}
+	}
+	return scanner.Err()
 }
 
 // unescape 处理带外层引号的转义 JSON 字符串，也兼容不带外层引号的情况。

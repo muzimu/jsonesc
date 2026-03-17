@@ -18,6 +18,14 @@ go build -o jsonesc .
 
 ## 使用
 
+### 管道输入（逐行处理）
+
+```bash
+cat app_log.log | jq '.bodyString' | jsonesc
+```
+
+多行输入时每行独立处理，适合批量日志解析。
+
 ### 取消转义（默认）
 
 将带转义的 JSON 字符串还原为可读 JSON：
